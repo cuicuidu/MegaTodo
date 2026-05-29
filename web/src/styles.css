@@ -39,6 +39,7 @@ button {
 
 .shell {
   position: relative;
+  height: 100vh;
   min-height: 100vh;
   overflow: hidden;
   padding: 0;
@@ -118,7 +119,9 @@ button {
 
 .glass {
   display: flex;
+  height: 100vh;
   min-height: 100vh;
+  max-height: 100vh;
   flex-direction: column;
   overflow: hidden;
   padding: 14px 14px 9px;
@@ -328,12 +331,17 @@ h1 {
 .task-list {
   display: flex;
   min-height: 0;
-  flex: 1;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 7px;
   margin-top: 10px;
-  overflow: auto;
-  padding-right: 2px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.24) transparent;
 }
 
 .task-list::-webkit-scrollbar {
