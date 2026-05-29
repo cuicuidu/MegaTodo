@@ -1,0 +1,15 @@
+node_modules/
+dist/
+dist-web/
+release/
+src-tauri/target/
+src-tauri/gen/
+legacy-winforms/
+web/assets/coast-background.png
+tauri-window-screenshot.png
+*.log
+*.zip
+.env
+.env.*
+.DS_Store
+Thumbs.db

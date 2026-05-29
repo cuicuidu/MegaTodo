@@ -1,0 +1,32 @@
+{
+  "name": "megatodo",
+  "version": "0.2.0",
+  "description": "A compact Windows desktop todo widget",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cuicuidu/MegaTodo.git"
+  },
+  "bugs": {
+    "url": "https://github.com/cuicuidu/MegaTodo/issues"
+  },
+  "homepage": "https://github.com/cuicuidu/MegaTodo#readme",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 1420",
+    "build": "tsc && vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 1420",
+    "tauri": "tauri",
+    "tauri:build": "tauri build --no-bundle"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.0.0",
+    "lucide": "^0.468.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.0.0",
+    "typescript": "^5.6.0",
+    "vite": "^5.4.0"
+  }
+}
