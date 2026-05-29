@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 - 2026-05-29
+
+- Fixed mouse wheel scrolling in active and completed task lists.
+
 ## 0.2.0 - 2026-05-29
 
 - Renamed the app to MegaTodo.

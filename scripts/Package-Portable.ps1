@@ -1,7 +1,7 @@
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSScriptRoot
-$version = "0.2.0"
+$version = "0.2.1"
 $releaseRoot = Join-Path $root "release"
 $packageName = "MegaTodo-v$version-portable"
 $packageDir = Join-Path $releaseRoot $packageName

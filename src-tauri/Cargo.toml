@@ -1,6 +1,6 @@
 [package]
 name = "mega-todo"
-version = "0.2.0"
+version = "0.2.1"
 description = "A compact Windows desktop todo widget"
 authors = ["HYB"]
 edition = "2021"
