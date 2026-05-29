@@ -2,6 +2,8 @@
 
 MegaTodo 是一款面向 Windows 桌面的轻量级待办小组件。它专注于快速记录、桌面常驻、分钟级提醒和简洁的任务管理体验，适合课程作业、论文进度、日常事项和临时备忘。
 
+![MegaTodo preview](docs/assets/megatodo-preview.png)
+
 ## 功能特性
 
 - 桌面小窗常驻，支持置顶、拖动和任意缩放
