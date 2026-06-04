@@ -1,6 +1,6 @@
 {
   "name": "megatodo",
-  "version": "0.2.1",
+  "version": "0.3.1",
   "description": "A compact Windows desktop todo widget",
   "private": true,
   "type": "module",
@@ -22,6 +22,7 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",
+    "@tauri-apps/plugin-autostart": "^2.0.0",
     "lucide": "^0.468.0"
   },
   "devDependencies": {

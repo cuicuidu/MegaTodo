@@ -13,6 +13,7 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, State, UserAttentionType, WebviewWindow,
 };
+use tauri_plugin_autostart::{ManagerExt, MacosLauncher};
 use tauri_plugin_notification::{NotificationExt, PermissionState};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,15 +52,21 @@ pub struct ReminderPayload {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppState {
-    #[serde(rename = "Tasks")]
+    #[serde(rename = "Tasks", default)]
     pub tasks: Vec<TodoTask>,
-    #[serde(rename = "TopMost")]
+    #[serde(rename = "AutoStartEnabled", default)]
+    pub auto_start_enabled: bool,
+    #[serde(rename = "AutoStartHidden", default = "default_true")]
+    pub auto_start_hidden: bool,
+    #[serde(rename = "TopMost", default = "default_true")]
     pub top_most: bool,
-    #[serde(rename = "HasWindowPosition")]
+    #[serde(rename = "Opacity", default = "default_opacity")]
+    pub opacity: f64,
+    #[serde(rename = "HasWindowPosition", default)]
     pub has_window_position: bool,
-    #[serde(rename = "WindowLeft")]
+    #[serde(rename = "WindowLeft", default)]
     pub window_left: i32,
-    #[serde(rename = "WindowTop")]
+    #[serde(rename = "WindowTop", default)]
     pub window_top: i32,
 }
 
@@ -67,12 +74,23 @@ impl Default for AppState {
     fn default() -> Self {
         Self {
             tasks: Vec::new(),
+            auto_start_enabled: false,
+            auto_start_hidden: true,
             top_most: true,
+            opacity: default_opacity(),
             has_window_position: false,
             window_left: 0,
             window_top: 0,
         }
     }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_opacity() -> f64 {
+    56.0
 }
 
 struct Store {
@@ -112,6 +130,58 @@ fn set_topmost(window: WebviewWindow, store: State<'_, Store>, topmost: bool) ->
 }
 
 #[tauri::command]
+fn get_autostart_enabled(app: AppHandle, store: State<'_, Store>) -> Result<bool, String> {
+    let enabled = app
+        .autolaunch()
+        .is_enabled()
+        .map_err(|error| error.to_string())?;
+
+    {
+        let mut current = store.state.lock().map_err(|error| error.to_string())?;
+        if current.auto_start_enabled != enabled {
+            current.auto_start_enabled = enabled;
+            save_state_to_disk(&current)?;
+        }
+    }
+
+    Ok(enabled)
+}
+
+#[tauri::command]
+fn set_autostart_enabled(
+    app: AppHandle,
+    store: State<'_, Store>,
+    enabled: bool,
+) -> Result<(), String> {
+    let autostart = app.autolaunch();
+    let result = if enabled {
+        autostart.enable()
+    } else {
+        autostart.disable()
+    };
+    result.map_err(|error| error.to_string())?;
+
+    let enabled = autostart.is_enabled().unwrap_or(enabled);
+    {
+        let mut current = store.state.lock().map_err(|error| error.to_string())?;
+        current.auto_start_enabled = enabled;
+        save_state_to_disk(&current)?;
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+fn set_autostart_hidden(store: State<'_, Store>, enabled: bool) -> Result<(), String> {
+    {
+        let mut current = store.state.lock().map_err(|error| error.to_string())?;
+        current.auto_start_hidden = enabled;
+        save_state_to_disk(&current)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn hide_to_tray(window: WebviewWindow) -> Result<(), String> {
     window.hide().map_err(|error| error.to_string())
 }
@@ -125,6 +195,11 @@ pub fn run() {
             state: Arc::new(Mutex::new(initial_state)),
         })
         .setup(|app| {
+            app.handle().plugin(tauri_plugin_autostart::init(
+                MacosLauncher::LaunchAgent,
+                Some(vec!["--hidden"]),
+            ))?;
+            sync_autostart_enabled(app.handle());
             setup_window(app.handle())?;
             setup_tray(app)?;
             ensure_notification_permission(app.handle());
@@ -135,6 +210,9 @@ pub fn run() {
             load_state,
             save_state,
             set_topmost,
+            get_autostart_enabled,
+            set_autostart_enabled,
+            set_autostart_hidden,
             hide_to_tray
         ])
         .run(tauri::generate_context!())
@@ -144,13 +222,45 @@ pub fn run() {
 fn setup_window(app: &AppHandle) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.set_skip_taskbar(true);
+        let mut top_most = true;
+        let mut auto_start_hidden = true;
+
         if let Some(store) = app.try_state::<Store>() {
             if let Ok(state) = store.state.lock() {
-                let _ = window.set_always_on_top(state.top_most);
+                top_most = state.top_most;
+                auto_start_hidden = state.auto_start_hidden;
             }
+        }
+
+        let _ = window.set_always_on_top(top_most);
+        if launched_with_hidden_arg() && auto_start_hidden {
+            let _ = window.hide();
+        } else {
+            show_main_window(app);
         }
     }
     Ok(())
+}
+
+fn launched_with_hidden_arg() -> bool {
+    std::env::args().any(|argument| argument.eq_ignore_ascii_case("--hidden"))
+}
+
+fn sync_autostart_enabled(app: &AppHandle) {
+    let Ok(enabled) = app.autolaunch().is_enabled() else {
+        return;
+    };
+
+    let Some(store) = app.try_state::<Store>() else {
+        return;
+    };
+
+    if let Ok(mut state) = store.state.lock() {
+        if state.auto_start_enabled != enabled {
+            state.auto_start_enabled = enabled;
+            let _ = save_state_to_disk(&state);
+        }
+    };
 }
 
 fn setup_tray(app: &mut tauri::App) -> tauri::Result<()> {
@@ -398,6 +508,8 @@ fn save_state_to_disk(state: &AppState) -> Result<(), String> {
 }
 
 fn normalize_state(mut state: AppState) -> AppState {
+    state.opacity = normalize_opacity(state.opacity);
+
     for (index, task) in state.tasks.iter_mut().enumerate() {
         if task.id.trim().is_empty() {
             task.id = uuid::Uuid::new_v4().simple().to_string();
@@ -422,6 +534,13 @@ fn normalize_state(mut state: AppState) -> AppState {
         }
     }
     state
+}
+
+fn normalize_opacity(value: f64) -> f64 {
+    if !value.is_finite() || value <= 0.0 {
+        return default_opacity();
+    }
+    value.clamp(35.0, 90.0)
 }
 
 fn parse_task_datetime(value: &str) -> Option<DateTime<Local>> {

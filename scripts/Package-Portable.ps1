@@ -1,7 +1,8 @@
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSScriptRoot
-$version = "0.2.1"
+$configPath = Join-Path $root "src-tauri\tauri.conf.json"
+$version = (Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json).version
 $releaseRoot = Join-Path $root "release"
 $packageName = "MegaTodo-v$version-portable"
 $packageDir = Join-Path $releaseRoot $packageName

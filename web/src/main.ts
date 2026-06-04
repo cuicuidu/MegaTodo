@@ -5,9 +5,8 @@ import {
   Clock3,
   GripVertical,
   Minus,
-  Pin,
-  PinOff,
   Plus,
+  Settings,
   Trash2,
   X,
   createIcons,
@@ -36,7 +35,10 @@ interface TodoTask {
 
 interface AppState {
   Tasks: TodoTask[];
+  AutoStartEnabled: boolean;
+  AutoStartHidden: boolean;
   TopMost: boolean;
+  Opacity: number;
   HasWindowPosition: boolean;
   WindowLeft: number;
   WindowTop: number;
@@ -50,9 +52,16 @@ if (!app) {
 }
 const appRoot = app;
 
+const DEFAULT_OPACITY = 56;
+const MIN_OPACITY = 35;
+const MAX_OPACITY = 90;
+
 let state: AppState = {
   Tasks: [],
+  AutoStartEnabled: false,
+  AutoStartHidden: true,
   TopMost: true,
+  Opacity: DEFAULT_OPACITY,
   HasWindowPosition: false,
   WindowLeft: 0,
   WindowTop: 0,
@@ -63,6 +72,7 @@ let editingTaskId: string | null = null;
 let isCreating = false;
 let draggedTaskId: string | null = null;
 let reminderTitles: string[] = [];
+let settingsOpen = false;
 const isTauriRuntime = "__TAURI_INTERNALS__" in window;
 const currentWindow = isTauriRuntime ? getCurrentWindow() : null;
 
@@ -73,12 +83,42 @@ const icons = {
   Clock3,
   GripVertical,
   Minus,
-  Pin,
-  PinOff,
   Plus,
+  Settings,
   Trash2,
   X,
 };
+
+function clampOpacity(value: unknown): number {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric) || numeric <= 0) {
+    return DEFAULT_OPACITY;
+  }
+  return Math.min(MAX_OPACITY, Math.max(MIN_OPACITY, Math.round(numeric)));
+}
+
+function opacityVars(): { shell: string; glass: string } {
+  const transparency = clampOpacity(state.Opacity);
+  const shellAlpha = Math.min(0.9, Math.max(0.1, 1 - transparency / 100));
+  const glassAlpha = Math.max(0.08, shellAlpha - 0.08);
+  return {
+    shell: shellAlpha.toFixed(2),
+    glass: glassAlpha.toFixed(2),
+  };
+}
+
+function shellStyle(): string {
+  const opacity = opacityVars();
+  return `--shell-alpha: ${opacity.shell}; --glass-alpha: ${opacity.glass};`;
+}
+
+function applyOpacityPreview(): void {
+  const shell = document.querySelector<HTMLElement>(".shell");
+  if (!shell) return;
+  const opacity = opacityVars();
+  shell.style.setProperty("--shell-alpha", opacity.shell);
+  shell.style.setProperty("--glass-alpha", opacity.glass);
+}
 
 function uid(): string {
   if ("crypto" in window && "randomUUID" in window.crypto) {
@@ -272,9 +312,29 @@ async function loadState(): Promise<void> {
   } else {
     state = demoState();
   }
+  normalizeLoadedState();
+
+  if (isTauriRuntime) {
+    try {
+      state.AutoStartEnabled = await invoke<boolean>("get_autostart_enabled");
+    } catch (error) {
+      console.error("Failed to query autostart state", error);
+    }
+  }
+
+  render();
+}
+
+function normalizeLoadedState(): void {
+  if (!Array.isArray(state.Tasks)) {
+    state.Tasks = [];
+  }
+  state.AutoStartEnabled = Boolean(state.AutoStartEnabled);
+  state.AutoStartHidden = state.AutoStartHidden !== false;
+  state.TopMost = state.TopMost !== false;
+  state.Opacity = clampOpacity(state.Opacity);
   normalizeLoadedTasks();
   normalizeTaskOrders();
-  render();
 }
 
 function normalizeLoadedTasks(): void {
@@ -376,6 +436,47 @@ async function setTopMost(topmost: boolean): Promise<void> {
   render();
 }
 
+async function setAutostartEnabled(enabled: boolean): Promise<void> {
+  const previous = state.AutoStartEnabled;
+  state.AutoStartEnabled = enabled;
+  render();
+
+  try {
+    if (isTauriRuntime) {
+      await invoke("set_autostart_enabled", { enabled });
+      state.AutoStartEnabled = await invoke<boolean>("get_autostart_enabled");
+    }
+    await persist();
+  } catch (error) {
+    console.error("Failed to update autostart", error);
+    state.AutoStartEnabled = previous;
+  }
+
+  render();
+}
+
+async function setAutostartHidden(enabled: boolean): Promise<void> {
+  state.AutoStartHidden = enabled;
+  if (isTauriRuntime) {
+    await invoke("set_autostart_hidden", { enabled });
+  }
+  await persist();
+  render();
+}
+
+async function setOpacity(value: unknown, save = false): Promise<void> {
+  state.Opacity = clampOpacity(value);
+  applyOpacityPreview();
+  const output = document.querySelector<HTMLOutputElement>("#opacityValue");
+  if (output) {
+    output.value = `${state.Opacity}%`;
+    output.textContent = `${state.Opacity}%`;
+  }
+  if (save) {
+    await persist();
+  }
+}
+
 async function hideToTray(): Promise<void> {
   if (isTauriRuntime) {
     await invoke("hide_to_tray");
@@ -403,7 +504,7 @@ function render(): void {
   const activeCount = state.Tasks.filter((task) => !task.Completed).length;
 
   appRoot.innerHTML = `
-    <main class="shell">
+    <main class="shell" style="${shellStyle()}">
       <div class="resize-handle resize-n" data-resize-direction="North"></div>
       <div class="resize-handle resize-e" data-resize-direction="East"></div>
       <div class="resize-handle resize-s" data-resize-direction="South"></div>
@@ -418,10 +519,8 @@ function render(): void {
             <h1 data-window-drag>MegaTodo</h1>
           </div>
           <div class="window-actions">
-            <button class="icon-button" id="pinButton" type="button" aria-label="${
-              state.TopMost ? "取消置顶" : "置顶窗口"
-            }" title="${state.TopMost ? "取消置顶" : "置顶窗口"}">
-              <i data-lucide="${state.TopMost ? "pin" : "pin-off"}"></i>
+            <button class="icon-button" id="settingsButton" type="button" aria-label="设置" title="设置">
+              <i data-lucide="settings"></i>
             </button>
             <button class="icon-button" id="trayButton" type="button" aria-label="最小化到托盘" title="最小化到托盘">
               <i data-lucide="minus"></i>
@@ -455,6 +554,7 @@ function render(): void {
       </section>
       ${renderEditor()}
       ${renderReminder()}
+      ${renderSettings()}
     </main>
   `;
 
@@ -561,6 +661,50 @@ function renderReminder(): string {
         <ul>
           ${reminderTitles.map((title) => `<li>${escapeHtml(title)}</li>`).join("")}
         </ul>
+      </section>
+    </div>
+  `;
+}
+
+function renderSettings(): string {
+  if (!settingsOpen) {
+    return "";
+  }
+
+  return `
+    <div class="settings-backdrop" id="settingsBackdrop">
+      <section class="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+        <div class="settings-head">
+          <h2 id="settingsTitle">设置</h2>
+          <button class="icon-button" id="closeSettings" type="button" aria-label="关闭设置">
+            <i data-lucide="x"></i>
+          </button>
+        </div>
+
+        <label class="setting-row">
+          <span>开机自启动</span>
+          <input class="setting-toggle" id="autoStartEnabled" type="checkbox" ${state.AutoStartEnabled ? "checked" : ""} />
+        </label>
+
+        <label class="setting-row">
+          <span>开机后后台运行</span>
+          <input class="setting-toggle" id="autoStartHidden" type="checkbox" ${state.AutoStartHidden ? "checked" : ""} />
+        </label>
+
+        <label class="setting-row">
+          <span>永远置顶</span>
+          <input class="setting-toggle" id="topMostSetting" type="checkbox" ${state.TopMost ? "checked" : ""} />
+        </label>
+
+        <label class="setting-row range-setting">
+          <span>透明度</span>
+          <span class="range-row">
+            <input id="opacityRange" type="range" min="${MIN_OPACITY}" max="${MAX_OPACITY}" value="${clampOpacity(
+              state.Opacity,
+            )}" />
+            <output id="opacityValue">${clampOpacity(state.Opacity)}%</output>
+          </span>
+        </label>
       </section>
     </div>
   `;
@@ -677,8 +821,9 @@ function numberOptions(from: number, to: number, selected: string): string {
 }
 
 function bindEvents(): void {
-  document.querySelector<HTMLButtonElement>("#pinButton")?.addEventListener("click", () => {
-    void setTopMost(!state.TopMost);
+  document.querySelector<HTMLButtonElement>("#settingsButton")?.addEventListener("click", () => {
+    settingsOpen = true;
+    render();
   });
   document.querySelector<HTMLButtonElement>("#trayButton")?.addEventListener("click", () => {
     void hideToTray();
@@ -748,7 +893,7 @@ function bindEvents(): void {
       clearDragMarkers();
     });
   });
-
+  bindSettings();
   bindEditor();
   bindWindowChrome();
 }
@@ -798,7 +943,41 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) {
     return false;
   }
-  return Boolean(target.closest("button, input, textarea, select, label, a, .task-list, .editor"));
+  return Boolean(target.closest("button, input, textarea, select, label, a, .task-list, .editor, .settings-panel"));
+}
+
+function bindSettings(): void {
+  document.querySelector<HTMLButtonElement>("#closeSettings")?.addEventListener("click", () => {
+    settingsOpen = false;
+    render();
+  });
+
+  document.querySelector<HTMLDivElement>("#settingsBackdrop")?.addEventListener("click", (event) => {
+    if (event.target === event.currentTarget) {
+      settingsOpen = false;
+      render();
+    }
+  });
+
+  document.querySelector<HTMLInputElement>("#autoStartEnabled")?.addEventListener("change", (event) => {
+    void setAutostartEnabled((event.currentTarget as HTMLInputElement).checked);
+  });
+
+  document.querySelector<HTMLInputElement>("#autoStartHidden")?.addEventListener("change", (event) => {
+    void setAutostartHidden((event.currentTarget as HTMLInputElement).checked);
+  });
+
+  document.querySelector<HTMLInputElement>("#topMostSetting")?.addEventListener("change", (event) => {
+    void setTopMost((event.currentTarget as HTMLInputElement).checked);
+  });
+
+  const opacityRange = document.querySelector<HTMLInputElement>("#opacityRange");
+  opacityRange?.addEventListener("input", () => {
+    void setOpacity(opacityRange.value);
+  });
+  opacityRange?.addEventListener("change", () => {
+    void setOpacity(opacityRange.value, true);
+  });
 }
 
 function bindEditor(): void {
@@ -884,7 +1063,7 @@ function escapeHtml(value: string): string {
 if (isTauriRuntime) {
   void listen<AppState>("state-updated", (event) => {
     state = event.payload;
-    normalizeLoadedTasks();
+    normalizeLoadedState();
     render();
   });
   void listen<{ Titles: string[] }>("reminder-due", (event) => {
@@ -908,7 +1087,10 @@ function demoState(): AppState {
   taskThree.Note = "准备材料和版本确认";
   return {
     Tasks: [taskOne, taskTwo, taskThree],
+    AutoStartEnabled: false,
+    AutoStartHidden: true,
     TopMost: true,
+    Opacity: DEFAULT_OPACITY,
     HasWindowPosition: false,
     WindowLeft: 0,
     WindowTop: 0,

@@ -1,6 +1,6 @@
 [package]
 name = "mega-todo"
-version = "0.2.1"
+version = "0.3.1"
 description = "A compact Windows desktop todo widget"
 authors = ["HYB"]
 edition = "2021"
@@ -17,5 +17,6 @@ chrono = { version = "0.4", features = ["clock", "serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-autostart = "2"
 tauri-plugin-notification = "2"
 uuid = { version = "1", features = ["v4"] }
