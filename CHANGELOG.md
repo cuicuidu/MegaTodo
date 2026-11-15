@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2 - 2026-11-15
+
+- 开机自启动默认在登录后显示窗口，已有的「开机后后台运行」设置会继续生效。
+- 拖动和缩放窗口后自动保存位置和大小，下次启动时恢复。显示器布局变化时，窗口会回到可见区域。
+
 ## 0.3.1 - 2026-06-04
 
 - Removed the top-bar pin shortcut because topmost is now controlled from settings.

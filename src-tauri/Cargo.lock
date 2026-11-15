@@ -1993,7 +1993,7 @@ dependencies = [
 
 [[package]]
 name = "mega-todo"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "chrono",
  "serde",

@@ -1,9 +1,14 @@
+mod window_geometry;
+
 use chrono::{DateTime, Local, NaiveDateTime};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Mutex,
+    },
     thread,
     time::Duration,
 };
@@ -11,10 +16,11 @@ use tauri::{
     image::Image,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, State, UserAttentionType, WebviewWindow,
+    AppHandle, Emitter, Manager, RunEvent, State, UserAttentionType, WebviewWindow, WindowEvent,
 };
 use tauri_plugin_autostart::{ManagerExt, MacosLauncher};
 use tauri_plugin_notification::{NotificationExt, PermissionState};
+use window_geometry::WindowGeometry;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TodoTask {
@@ -56,18 +62,14 @@ pub struct AppState {
     pub tasks: Vec<TodoTask>,
     #[serde(rename = "AutoStartEnabled", default)]
     pub auto_start_enabled: bool,
-    #[serde(rename = "AutoStartHidden", default = "default_true")]
+    #[serde(rename = "AutoStartHidden", default)]
     pub auto_start_hidden: bool,
     #[serde(rename = "TopMost", default = "default_true")]
     pub top_most: bool,
     #[serde(rename = "Opacity", default = "default_opacity")]
     pub opacity: f64,
-    #[serde(rename = "HasWindowPosition", default)]
-    pub has_window_position: bool,
-    #[serde(rename = "WindowLeft", default)]
-    pub window_left: i32,
-    #[serde(rename = "WindowTop", default)]
-    pub window_top: i32,
+    #[serde(flatten)]
+    window_geometry: WindowGeometry,
 }
 
 impl Default for AppState {
@@ -75,12 +77,10 @@ impl Default for AppState {
         Self {
             tasks: Vec::new(),
             auto_start_enabled: false,
-            auto_start_hidden: true,
+            auto_start_hidden: false,
             top_most: true,
             opacity: default_opacity(),
-            has_window_position: false,
-            window_left: 0,
-            window_top: 0,
+            window_geometry: WindowGeometry::default(),
         }
     }
 }
@@ -93,8 +93,23 @@ fn default_opacity() -> f64 {
     56.0
 }
 
+#[derive(Clone)]
 struct Store {
     state: Arc<Mutex<AppState>>,
+    window_geometry_dirty: Arc<AtomicBool>,
+}
+
+impl Store {
+    fn flush_window_geometry(&self) {
+        if let Ok(state) = self.state.lock() {
+            if self.window_geometry_dirty.load(Ordering::Relaxed) {
+                match save_state_to_disk(&state) {
+                    Ok(()) => self.window_geometry_dirty.store(false, Ordering::Relaxed),
+                    Err(error) => eprintln!("could not save window geometry: {error}"),
+                }
+            }
+        }
+    }
 }
 
 #[tauri::command]
@@ -110,7 +125,10 @@ fn load_state(store: State<'_, Store>) -> Result<AppState, String> {
 fn save_state(store: State<'_, Store>, state: AppState) -> Result<(), String> {
     {
         let mut current = store.state.lock().map_err(|error| error.to_string())?;
-        *current = normalize_state(state);
+        let mut next = normalize_state(state);
+        // Window events can update the geometry after the frontend loaded its state.
+        next.window_geometry = current.window_geometry;
+        *current = next;
         save_state_to_disk(&current)?;
     }
     Ok(())
@@ -193,6 +211,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .manage(Store {
             state: Arc::new(Mutex::new(initial_state)),
+            window_geometry_dirty: Arc::new(AtomicBool::new(false)),
         })
         .setup(|app| {
             app.handle().plugin(tauri_plugin_autostart::init(
@@ -200,7 +219,7 @@ pub fn run() {
                 Some(vec!["--hidden"]),
             ))?;
             sync_autostart_enabled(app.handle());
-            setup_window(app.handle())?;
+            setup_window(app.handle());
             setup_tray(app)?;
             ensure_notification_permission(app.handle());
             start_reminder_worker(app.handle().clone());
@@ -215,31 +234,70 @@ pub fn run() {
             set_autostart_hidden,
             hide_to_tray
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running MegaTodo");
+        .build(tauri::generate_context!())
+        .expect("error while building MegaTodo")
+        .run(|app, event| {
+            if matches!(event, RunEvent::Exit) {
+                app.state::<Store>().flush_window_geometry();
+            }
+        });
 }
 
-fn setup_window(app: &AppHandle) -> tauri::Result<()> {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.set_skip_taskbar(true);
-        let mut top_most = true;
-        let mut auto_start_hidden = true;
+fn setup_window(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let store = app.state::<Store>();
+    let (top_most, auto_start_hidden, geometry) = {
+        let state = store
+            .state
+            .lock()
+            .expect("app state is available at startup");
+        (
+            state.top_most,
+            state.auto_start_hidden,
+            state.window_geometry,
+        )
+    };
 
-        if let Some(store) = app.try_state::<Store>() {
-            if let Ok(state) = store.state.lock() {
-                top_most = state.top_most;
-                auto_start_hidden = state.auto_start_hidden;
+    let _ = window.set_skip_taskbar(true);
+    let _ = window.set_always_on_top(top_most);
+    if let Err(error) = geometry.restore(&window) {
+        eprintln!("could not restore window geometry: {error}");
+    }
+    if !(launched_with_hidden_arg() && auto_start_hidden) {
+        show_main_window(app);
+    }
+    track_window_geometry(&window, store.inner().clone());
+}
+
+fn track_window_geometry(window: &WebviewWindow, store: Store) {
+    let (changed, pending) = mpsc::channel();
+    let writer = store.clone();
+    thread::spawn(move || {
+        while pending.recv().is_ok() {
+            // Wait for the drag or resize to settle before writing the state file.
+            while pending.recv_timeout(Duration::from_millis(250)).is_ok() {}
+            writer.flush_window_geometry();
+        }
+    });
+
+    let tracked_window = window.clone();
+    window.on_window_event(move |event| {
+        if !matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_)) {
+            return;
+        }
+        let Some(geometry) = WindowGeometry::capture(&tracked_window) else {
+            return;
+        };
+        if let Ok(mut state) = store.state.lock() {
+            if state.window_geometry != geometry {
+                state.window_geometry = geometry;
+                store.window_geometry_dirty.store(true, Ordering::Relaxed);
+                let _ = changed.send(());
             }
         }
-
-        let _ = window.set_always_on_top(top_most);
-        if launched_with_hidden_arg() && auto_start_hidden {
-            let _ = window.hide();
-        } else {
-            show_main_window(app);
-        }
-    }
-    Ok(())
+    });
 }
 
 fn launched_with_hidden_arg() -> bool {

@@ -1,6 +1,6 @@
 {
   "name": "megatodo",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "A compact Windows desktop todo widget",
   "private": true,
   "type": "module",

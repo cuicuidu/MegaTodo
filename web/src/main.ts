@@ -39,9 +39,6 @@ interface AppState {
   AutoStartHidden: boolean;
   TopMost: boolean;
   Opacity: number;
-  HasWindowPosition: boolean;
-  WindowLeft: number;
-  WindowTop: number;
 }
 
 type TabKey = "active" | "completed";
@@ -59,12 +56,9 @@ const MAX_OPACITY = 90;
 let state: AppState = {
   Tasks: [],
   AutoStartEnabled: false,
-  AutoStartHidden: true,
+  AutoStartHidden: false,
   TopMost: true,
   Opacity: DEFAULT_OPACITY,
-  HasWindowPosition: false,
-  WindowLeft: 0,
-  WindowTop: 0,
 };
 
 let activeTab: TabKey = "active";
@@ -330,7 +324,7 @@ function normalizeLoadedState(): void {
     state.Tasks = [];
   }
   state.AutoStartEnabled = Boolean(state.AutoStartEnabled);
-  state.AutoStartHidden = state.AutoStartHidden !== false;
+  state.AutoStartHidden = state.AutoStartHidden === true;
   state.TopMost = state.TopMost !== false;
   state.Opacity = clampOpacity(state.Opacity);
   normalizeLoadedTasks();
@@ -1088,11 +1082,8 @@ function demoState(): AppState {
   return {
     Tasks: [taskOne, taskTwo, taskThree],
     AutoStartEnabled: false,
-    AutoStartHidden: true,
+    AutoStartHidden: false,
     TopMost: true,
     Opacity: DEFAULT_OPACITY,
-    HasWindowPosition: false,
-    WindowLeft: 0,
-    WindowTop: 0,
   };
 }
